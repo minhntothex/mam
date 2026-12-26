@@ -66,6 +66,10 @@ GEMINI_API_KEY=... \
   ./scripts/deploy-supabase.sh
 ```
 
+### Preventing Free Tier Inactivity Pause (Cloudflare Worker Cron)
+
+Supabase Free Tier pauses projects after 7 days of database inactivity. Deploy the scheduled keep-alive Worker in [workers/supabase-keepalive](workers/supabase-keepalive/README.md) (runs every 3 days via Cloudflare Cron Triggers, calling the read-only `public.keepalive_ping()` RPC without exposing any HTTP endpoint or user data).
+
 ---
 
 ## 4. Local Development
