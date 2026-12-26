@@ -536,6 +536,39 @@ final class BillRecord {
 // Bill Payload Models (`bills.payload` JSONB — camelCase JSON keys)
 // ============================================================================
 
+final class UpfrontEntry {
+  const UpfrontEntry({
+    required this.amount,
+    this.note = '',
+  });
+
+  final int amount;
+  final String note;
+
+  factory UpfrontEntry.fromJson(Map<String, dynamic> json) {
+    final amt = _parseInt(json['amount']);
+    return UpfrontEntry(
+      amount: amt > 0 ? amt : 0,
+      note: (json['note'] as String?)?.trim() ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'amount': amount,
+        if (note.isNotEmpty) 'note': note,
+      };
+
+  UpfrontEntry copyWith({
+    int? amount,
+    String? note,
+  }) {
+    return UpfrontEntry(
+      amount: amount ?? this.amount,
+      note: note ?? this.note,
+    );
+  }
+}
+
 final class Participant {
   const Participant({
     required this.id,
@@ -544,6 +577,7 @@ final class Participant {
     this.paid = false,
     this.paidAt,
     this.paidUpfront = 0,
+    this.upfrontEntries = const [],
     this.contactId,
   });
 
@@ -553,18 +587,37 @@ final class Participant {
   final bool paid;
   final DateTime? paidAt;
   final int paidUpfront;
+  final List<UpfrontEntry> upfrontEntries;
   final String? contactId;
+
+  /// Returns the normalized entries for editing: uses `upfrontEntries` if
+  /// present, otherwise falls back to a single entry from legacy `paidUpfront`.
+  List<UpfrontEntry> get effectiveUpfrontEntries {
+    if (upfrontEntries.isNotEmpty) return upfrontEntries;
+    if (paidUpfront > 0) return [UpfrontEntry(amount: paidUpfront)];
+    return const [];
+  }
 
   factory Participant.fromJson(Map<String, dynamic> json) {
     final isHost = (json['isHost'] as bool?) ?? false;
-    final upfront = _parseInt(json['paidUpfront']);
+    final rawEntries = (json['upfrontEntries'] as List<dynamic>?) ?? const [];
+    final parsedEntries = rawEntries
+        .whereType<Map<dynamic, dynamic>>()
+        .map((e) => UpfrontEntry.fromJson(Map<String, dynamic>.from(e)))
+        .where((e) => e.amount > 0)
+        .toList(growable: false);
+    final legacyUpfront = _parseInt(json['paidUpfront']);
+    final effectiveUpfront = parsedEntries.isNotEmpty
+        ? parsedEntries.fold<int>(0, (sum, e) => sum + e.amount)
+        : (legacyUpfront > 0 ? legacyUpfront : 0);
     return Participant(
       id: json['id'] as String,
       name: json['name'] as String,
       isHost: isHost,
       paid: (json['paid'] as bool?) ?? isHost,
       paidAt: _parseNullableDateTime(json['paidAt']),
-      paidUpfront: upfront > 0 ? upfront : 0,
+      paidUpfront: effectiveUpfront,
+      upfrontEntries: List.unmodifiable(parsedEntries),
       contactId: json['contactId'] as String?,
     );
   }
@@ -576,6 +629,8 @@ final class Participant {
         'paid': paid,
         if (paidAt != null) 'paidAt': paidAt!.toUtc().toIso8601String(),
         if (paidUpfront > 0) 'paidUpfront': paidUpfront,
+        if (upfrontEntries.isNotEmpty)
+          'upfrontEntries': upfrontEntries.map((e) => e.toJson()).toList(),
         if (contactId != null) 'contactId': contactId,
       };
 
@@ -586,15 +641,28 @@ final class Participant {
     bool? paid,
     Object? paidAt = _unset,
     int? paidUpfront,
+    List<UpfrontEntry>? upfrontEntries,
     Object? contactId = _unset,
   }) {
+    final nextEntries = upfrontEntries != null
+        ? List<UpfrontEntry>.unmodifiable(
+            upfrontEntries
+                .where((e) => e.amount > 0)
+                .map((e) => UpfrontEntry(amount: e.amount, note: e.note.trim())),
+          )
+        : this.upfrontEntries;
+    final nextPaidUpfront = paidUpfront ??
+        (upfrontEntries != null
+            ? nextEntries.fold<int>(0, (sum, e) => sum + e.amount)
+            : this.paidUpfront);
     return Participant(
       id: id ?? this.id,
       name: name ?? this.name,
       isHost: isHost ?? this.isHost,
       paid: paid ?? this.paid,
       paidAt: identical(paidAt, _unset) ? this.paidAt : paidAt as DateTime?,
-      paidUpfront: paidUpfront ?? this.paidUpfront,
+      paidUpfront: nextPaidUpfront > 0 ? nextPaidUpfront : 0,
+      upfrontEntries: nextEntries,
       contactId:
           identical(contactId, _unset) ? this.contactId : contactId as String?,
     );

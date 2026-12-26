@@ -126,9 +126,31 @@ class MamStrings {
   String get upfrontBtn => t('Upfront', 'Tiền ứng');
   String get upfrontSheetTitle => t('Upfront payments', 'Ai đã ứng tiền trước?');
   String get upfrontSheetHint => t(
-        'Enter how much each person already paid. Host collects and refunds the net difference.',
-        'Nhập số tiền mỗi người đã trả trước. Chủ xị sẽ thu và trả lại phần chênh lệch.',
+        'Add each amount a person paid upfront. Mâm sums them up and settles the difference.',
+        'Nhập từng khoản mỗi người đã trả trước. Mâm sẽ tự cộng tổng và cấn trừ.',
       );
+  String upfrontPaidOfTotal(String paid, String total) =>
+      isVi ? 'Đã ứng: $paid / $total' : 'Paid upfront: $paid / $total';
+  String get upfrontMatched => t('Matched', 'Khớp bill');
+  String upfrontRemainingBadge(String diff) =>
+      isVi ? 'Còn lại $diff' : '$diff left';
+  String upfrontHostCoversRemaining(String hostName) => isVi
+      ? '$hostName (Chủ xị) sẽ trả phần còn lại.'
+      : '$hostName (Host) covers the remaining amount.';
+  String upfrontOverBadge(String diff) => isVi ? 'Dư $diff' : '$diff over';
+  String get upfrontOverWarning => t(
+        'Upfront payments exceed the bill total. Check the amounts or items.',
+        'Tiền ứng đang cao hơn tổng bill. Kiểm tra lại số tiền hoặc các món.',
+      );
+  String get addUpfrontEntryBtn => t('+ Add entry', '+ Thêm khoản');
+  String get upfrontNoteOptionalHint =>
+      t('Note (optional)', 'Ghi chú (tuỳ chọn)');
+  String get enterPositiveEntryAmount => t(
+        'Enter an amount greater than 0',
+        'Nhập số tiền lớn hơn 0',
+      );
+  String get totalPaidUpfrontLabel =>
+      t('Total paid upfront', 'Tổng tiền đã ứng');
   String autoTotalFromUpfront(String formatted) =>
       isVi ? 'Tổng tiền đã ứng: $formatted' : 'Total from upfront: $formatted';
   String get enterPositiveUpfront => t(

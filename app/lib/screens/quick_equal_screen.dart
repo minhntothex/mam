@@ -8,6 +8,7 @@ import '../l10n/mam_strings.dart';
 import '../models/bill_models.dart';
 import '../state/mam_controller.dart';
 import '../theme/mam_theme.dart';
+import '../widgets/upfront_entries_editor.dart';
 import 'result_screen.dart';
 
 class QuickEqualScreen extends StatefulWidget {
@@ -30,7 +31,9 @@ class _QuickEqualScreenState extends State<QuickEqualScreen> {
   late final TextEditingController _tripCtrl;
   final TextEditingController _totalCtrl = TextEditingController();
   final TextEditingController _nameCtrl = TextEditingController();
-  final Map<String, TextEditingController> _upfrontCtrls = {};
+  final GlobalKey<UpfrontChipStackEditorState> _upfrontEditorKey =
+      GlobalKey<UpfrontChipStackEditorState>();
+  final Map<String, List<UpfrontEntry>> _upfrontEntries = {};
 
   late RoundingMode _roundingMode;
   late DateTime _billDate;
@@ -62,15 +65,8 @@ class _QuickEqualScreenState extends State<QuickEqualScreen> {
       _participants = List<Participant>.from(existing.payload.participants);
       _multiPayer = _participants.any((p) => p.paidUpfront > 0);
       for (final p in _participants) {
-        _upfrontCtrls[p.id] = TextEditingController(
-          text: p.paidUpfront > 0
-              ? formatAmountForInput(
-                  p.paidUpfront,
-                  currency: _currency,
-                  format: _inputFormat,
-                )
-              : '',
-        );
+        _upfrontEntries[p.id] =
+            List<UpfrontEntry>.from(p.effectiveUpfrontEntries);
       }
       if (!_multiPayer && existing.totalAmount > 0) {
         _totalCtrl.text = formatAmountForInput(
@@ -83,7 +79,7 @@ class _QuickEqualScreenState extends State<QuickEqualScreen> {
       _participants = [
         Participant(id: 'p_1', name: s.me, isHost: true, paid: true),
       ];
-      _upfrontCtrls['p_1'] = TextEditingController();
+      _upfrontEntries['p_1'] = [];
     }
   }
 
@@ -94,24 +90,16 @@ class _QuickEqualScreenState extends State<QuickEqualScreen> {
     _tripCtrl.dispose();
     _totalCtrl.dispose();
     _nameCtrl.dispose();
-    for (final ctrl in _upfrontCtrls.values) {
-      ctrl.dispose();
-    }
     super.dispose();
   }
 
-  TextEditingController _upfrontCtrlFor(String participantId) {
-    return _upfrontCtrls.putIfAbsent(
-      participantId,
-      TextEditingController.new,
-    );
+  List<UpfrontEntry> _entriesOf(String participantId) {
+    if (!_multiPayer) return const [];
+    return _upfrontEntries[participantId] ?? const [];
   }
 
   int _upfrontOf(String participantId) {
-    if (!_multiPayer) return 0;
-    final ctrl = _upfrontCtrls[participantId];
-    if (ctrl == null) return 0;
-    return parseAmountInput(ctrl.text);
+    return _entriesOf(participantId).fold<int>(0, (sum, e) => sum + e.amount);
   }
 
   int get _totalUpfrontAmount => _participants.fold<int>(
@@ -127,7 +115,9 @@ class _QuickEqualScreenState extends State<QuickEqualScreen> {
     final existing = widget.existingBill;
     final effectiveParticipants = [
       for (final p in _participants)
-        p.copyWith(paidUpfront: _multiPayer ? _upfrontOf(p.id) : 0),
+        p.copyWith(
+          upfrontEntries: _multiPayer ? _entriesOf(p.id) : const [],
+        ),
     ];
     final shares = {for (final p in effectiveParticipants) p.id: 1.0};
     final note = _noteCtrl.text.trim();
@@ -181,7 +171,7 @@ class _QuickEqualScreenState extends State<QuickEqualScreen> {
       _participants.add(
         Participant(id: id, name: contact.name, contactId: contact.id),
       );
-      _upfrontCtrlFor(id);
+      _upfrontEntries.putIfAbsent(id, () => []);
     });
   }
 
@@ -200,13 +190,9 @@ class _QuickEqualScreenState extends State<QuickEqualScreen> {
           )
           .toList();
       final nextIds = {for (final p in next) p.id};
-      final staleIds =
-          _upfrontCtrls.keys.where((id) => !nextIds.contains(id)).toList();
-      for (final id in staleIds) {
-        _upfrontCtrls.remove(id)?.dispose();
-      }
+      _upfrontEntries.removeWhere((id, _) => !nextIds.contains(id));
       for (final p in next) {
-        _upfrontCtrlFor(p.id);
+        _upfrontEntries.putIfAbsent(p.id, () => []);
       }
       _participants = next;
     });
@@ -226,7 +212,7 @@ class _QuickEqualScreenState extends State<QuickEqualScreen> {
       _participants.add(
         Participant(id: id, name: contact.name, contactId: contact.id),
       );
-      _upfrontCtrlFor(id);
+      _upfrontEntries.putIfAbsent(id, () => []);
       _nameCtrl.clear();
     });
   }
@@ -235,7 +221,7 @@ class _QuickEqualScreenState extends State<QuickEqualScreen> {
     if (_participants.length <= 1) return;
     setState(() {
       final removed = _participants.removeAt(index);
-      _upfrontCtrls.remove(removed.id)?.dispose();
+      _upfrontEntries.remove(removed.id);
       if (removed.isHost && _participants.isNotEmpty) {
         _participants[0] = _participants[0].copyWith(isHost: true, paid: true);
       }
@@ -271,6 +257,9 @@ class _QuickEqualScreenState extends State<QuickEqualScreen> {
 
   Future<void> _submit() async {
     final s = context.s;
+    if (_multiPayer) {
+      _upfrontEditorKey.currentState?.commitPendingDraft();
+    }
     final total = _effectiveTotalAmount;
     if (total <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -487,32 +476,9 @@ class _QuickEqualScreenState extends State<QuickEqualScreen> {
                       }).toList(),
                     ),
                   ] else
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 11,
-                      ),
-                      decoration: BoxDecoration(
-                        color: p.surfaceSubtle,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              s.autoTotalFromUpfront(
-                                formatMoney(totalAmount, currency: currency),
-                              ),
-                              style: kTabularStyle.copyWith(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                                color: p.ink,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+                    UpfrontSummaryBanner(
+                      totalUpfront: totalAmount,
+                      currency: currency,
                     ),
                   const SizedBox(height: 12),
                   TextField(
@@ -640,114 +606,19 @@ class _QuickEqualScreenState extends State<QuickEqualScreen> {
                       ],
                     )
                   else
-                    Column(
-                      children: [
-                        for (var i = 0; i < _participants.length; i++)
-                          Padding(
-                            padding: EdgeInsets.only(
-                              bottom: i < _participants.length - 1 ? 8 : 0,
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(10),
-                                    onTap: () => _setHost(i),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 4,
-                                        vertical: 8,
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          CircleAvatar(
-                                            backgroundColor:
-                                                p.participantColor(i),
-                                            radius: 6,
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Flexible(
-                                            child: Text(
-                                              _participants[i].isHost
-                                                  ? '${_participants[i].name} (${s.host})'
-                                                  : _participants[i].name,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 13.5,
-                                                fontWeight:
-                                                    _participants[i].isHost
-                                                        ? FontWeight.w700
-                                                        : FontWeight.w600,
-                                                color: _participants[i].isHost
-                                                    ? p.primary
-                                                    : p.ink,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                SizedBox(
-                                  width: 136,
-                                  child: TextField(
-                                    key: ValueKey(
-                                      'upfront_${_participants[i].id}',
-                                    ),
-                                    controller:
-                                        _upfrontCtrlFor(_participants[i].id),
-                                    keyboardType: TextInputType.number,
-                                    inputFormatters: [amountFormatter],
-                                    textAlign: TextAlign.right,
-                                    style: kTabularStyle.copyWith(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                    decoration: InputDecoration(
-                                      isDense: true,
-                                      contentPadding:
-                                          const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 10,
-                                      ),
-                                      hintText: zeroHint,
-                                      hintStyle: kTabularStyle.copyWith(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w500,
-                                        color: p.muted.withValues(alpha: 0.35),
-                                      ),
-                                      prefixText: currency.symbolBefore
-                                          ? '${currency.symbol} '
-                                          : null,
-                                      suffixText: currency.symbolBefore
-                                          ? null
-                                          : currency.symbol,
-                                    ),
-                                    onChanged: (_) => setState(() {}),
-                                  ),
-                                ),
-                                if (_participants.length > 1)
-                                  IconButton(
-                                    visualDensity: VisualDensity.compact,
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(
-                                      minWidth: 32,
-                                      minHeight: 32,
-                                    ),
-                                    onPressed: () => _removeParticipant(i),
-                                    icon: Icon(
-                                      Icons.close_rounded,
-                                      size: 16,
-                                      color: p.muted,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                      ],
+                    UpfrontChipStackEditor(
+                      key: _upfrontEditorKey,
+                      participants: _participants,
+                      entriesByPerson: _upfrontEntries,
+                      currency: currency,
+                      inputFormat: inputFormat,
+                      onEntriesChanged: (pid, entries) {
+                        setState(() {
+                          _upfrontEntries[pid] = entries;
+                        });
+                      },
+                      onTapParticipant: _setHost,
+                      onRemoveParticipant: _removeParticipant,
                     ),
                   const SizedBox(height: 10),
                   Row(

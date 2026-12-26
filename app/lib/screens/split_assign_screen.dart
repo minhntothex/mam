@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../core/amount_input_formatter.dart';
 import '../core/calculator.dart';
 import '../core/currency.dart';
 import '../core/formatters.dart';
@@ -8,6 +7,7 @@ import '../l10n/mam_strings.dart';
 import '../models/bill_models.dart';
 import '../state/mam_controller.dart';
 import '../theme/mam_theme.dart';
+import '../widgets/upfront_entries_editor.dart';
 import 'result_screen.dart';
 
 class SplitAssignScreen extends StatefulWidget {
@@ -289,12 +289,14 @@ class _SplitAssignScreenState extends State<SplitAssignScreen> {
     );
   }
 
-  Future<void> _openUpfrontSheet() async {
-    final updated = await showModalBottomSheet<Map<String, int>>(
+  Future<void> _openUpfrontSheet(int billTotal) async {
+    final updated =
+        await showModalBottomSheet<Map<String, List<UpfrontEntry>>>(
       context: context,
       isScrollControlled: true,
       builder: (_) => _UpfrontPaymentsSheet(
         participants: _participants,
+        billTotal: billTotal,
         currency: _currency,
         inputFormat: widget.controller.amountInputFormat,
       ),
@@ -303,7 +305,7 @@ class _SplitAssignScreenState extends State<SplitAssignScreen> {
     setState(() {
       _participants = [
         for (final person in _participants)
-          person.copyWith(paidUpfront: updated[person.id] ?? 0),
+          person.copyWith(upfrontEntries: updated[person.id] ?? const []),
       ];
     });
   }
@@ -448,7 +450,7 @@ class _SplitAssignScreenState extends State<SplitAssignScreen> {
         actions: [
           TextButton.icon(
             key: const ValueKey('assign_upfront_btn'),
-            onPressed: _openUpfrontSheet,
+            onPressed: () => _openUpfrontSheet(calc.computedGrandTotal),
             icon: Icon(
               Icons.payments_outlined,
               size: 18,
@@ -824,11 +826,13 @@ class _SplitAssignScreenState extends State<SplitAssignScreen> {
 class _UpfrontPaymentsSheet extends StatefulWidget {
   const _UpfrontPaymentsSheet({
     required this.participants,
+    required this.billTotal,
     required this.currency,
     required this.inputFormat,
   });
 
   final List<Participant> participants;
+  final int billTotal;
   final CurrencySpec currency;
   final AmountInputFormat inputFormat;
 
@@ -837,51 +841,48 @@ class _UpfrontPaymentsSheet extends StatefulWidget {
 }
 
 class _UpfrontPaymentsSheetState extends State<_UpfrontPaymentsSheet> {
-  late final Map<String, TextEditingController> _ctrls;
+  final GlobalKey<UpfrontChipStackEditorState> _editorKey =
+      GlobalKey<UpfrontChipStackEditorState>();
+  late final Map<String, List<UpfrontEntry>> _entriesByPerson;
 
   @override
   void initState() {
     super.initState();
-    _ctrls = {
+    _entriesByPerson = {
       for (final p in widget.participants)
-        p.id: TextEditingController(
-          text: formatAmountForInput(
-            p.paidUpfront,
-            currency: widget.currency,
-            format: widget.inputFormat,
-          ),
-        ),
+        p.id: List<UpfrontEntry>.from(p.effectiveUpfrontEntries),
     };
   }
 
-  @override
-  void dispose() {
-    for (final ctrl in _ctrls.values) {
-      ctrl.dispose();
+  int get _totalUpfront => _entriesByPerson.values.fold<int>(
+        0,
+        (sum, list) => sum + list.fold<int>(0, (s, e) => s + e.amount),
+      );
+
+  String? get _hostName {
+    for (final person in widget.participants) {
+      if (person.isHost) return person.name;
     }
-    super.dispose();
+    return null;
   }
 
   @override
   Widget build(BuildContext context) {
     final p = context.mam;
     final s = context.s;
-    final currency = widget.currency;
-    final formatter = AmountTextInputFormatter(
-      currency: currency,
-      format: widget.inputFormat,
-    );
-    final zeroHint = currency.decimalDigits > 0 ? '0.00' : '0';
 
     return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          16,
-          16,
-          MediaQuery.of(context).viewInsets.bottom + 16,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(context).size.height * 0.88,
         ),
-        child: SingleChildScrollView(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            16,
+            16,
+            MediaQuery.of(context).viewInsets.bottom + 16,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -898,72 +899,37 @@ class _UpfrontPaymentsSheetState extends State<_UpfrontPaymentsSheet> {
                 s.upfrontSheetHint,
                 style: TextStyle(fontSize: 12.5, color: p.muted),
               ),
-              const SizedBox(height: 14),
-              for (var i = 0; i < widget.participants.length; i++)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Row(
-                    children: [
-                      CircleAvatar(
-                        backgroundColor: p.participantColor(i),
-                        radius: 6,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          widget.participants[i].isHost
-                              ? '${widget.participants[i].name} (${s.host})'
-                              : widget.participants[i].name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      SizedBox(
-                        width: 144,
-                        child: TextField(
-                          controller: _ctrls[widget.participants[i].id],
-                          keyboardType: TextInputType.number,
-                          inputFormatters: [formatter],
-                          textAlign: TextAlign.right,
-                          style: kTabularStyle.copyWith(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                          ),
-                          decoration: InputDecoration(
-                            isDense: true,
-                            hintText: zeroHint,
-                            hintStyle: kTabularStyle.copyWith(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w500,
-                              color: p.muted.withValues(alpha: 0.35),
-                            ),
-                            prefixText: currency.symbolBefore
-                                ? '${currency.symbol} '
-                                : null,
-                            suffixText: currency.symbolBefore
-                                ? null
-                                : currency.symbol,
-                          ),
-                        ),
-                      ),
-                    ],
+              const SizedBox(height: 12),
+              UpfrontSummaryBanner(
+                totalUpfront: _totalUpfront,
+                billTotal: widget.billTotal,
+                hostName: _hostName,
+                currency: widget.currency,
+              ),
+              const SizedBox(height: 12),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: UpfrontChipStackEditor(
+                    key: _editorKey,
+                    participants: widget.participants,
+                    entriesByPerson: _entriesByPerson,
+                    currency: widget.currency,
+                    inputFormat: widget.inputFormat,
+                    onEntriesChanged: (pid, entries) {
+                      setState(() {
+                        _entriesByPerson[pid] = entries;
+                      });
+                    },
                   ),
                 ),
-              const SizedBox(height: 6),
+              ),
+              const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
                 child: FilledButton(
                   onPressed: () {
-                    final result = {
-                      for (final entry in _ctrls.entries)
-                        entry.key: parseAmountInput(entry.value.text),
-                    };
-                    Navigator.pop(context, result);
+                    _editorKey.currentState?.commitPendingDraft();
+                    Navigator.pop(context, _entriesByPerson);
                   },
                   child: Text(s.apply),
                 ),

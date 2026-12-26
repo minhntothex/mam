@@ -373,11 +373,39 @@ void main() {
     await tester.tap(find.widgetWithText(OutlinedButton, 'Add'));
     await tester.pumpAndSettle();
 
-    final upfrontFields = find.byWidgetPredicate(
-      (w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('upfront_'),
+    final addUpfrontButtons = find.byWidgetPredicate(
+      (w) =>
+          w.key is ValueKey<String> &&
+          (w.key! as ValueKey<String>).value.startsWith('upfront_add_'),
     );
-    await tester.ensureVisible(upfrontFields.at(0));
-    await tester.enterText(upfrontFields.at(0), '200000');
+    await tester.ensureVisible(addUpfrontButtons.at(0));
+    await tester.tap(addUpfrontButtons.at(0));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const ValueKey('upfront_composer_note')),
+      'Hotpot',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('upfront_composer_amount')),
+      '150000',
+    );
+    await tester.tap(find.byKey(const ValueKey('upfront_composer_save')));
+    await tester.pumpAndSettle();
+
+    // Add a 2nd upfront entry for the same person -> total 200,000đ
+    await tester.ensureVisible(addUpfrontButtons.at(0));
+    await tester.tap(addUpfrontButtons.at(0));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('upfront_composer_note')),
+      'Drinks',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('upfront_composer_amount')),
+      '50000',
+    );
+    await tester.tap(find.byKey(const ValueKey('upfront_composer_save')));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Create result & VietQR'));
@@ -535,5 +563,108 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Per-person breakdown'), findsOneWidget);
     expect(controller.activeBills.length, 1);
+  });
+
+  testWidgets('SplitAssign upfront sheet supports multiple entries, notes, and live summary banner', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = await LocalStore.open();
+    final controller = MamController(store: store);
+    await controller.init();
+
+    await tester.pumpWidget(MamApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    // Create a manual itemized bill totaling 800,000đ
+    await _openCreateOption(tester, 'create_action_new_bill');
+    await tester.scrollUntilVisible(
+      find.text('Items'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -180));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Unit price').first,
+      '800000',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Next: Assign'));
+    await tester.pumpAndSettle();
+
+    // Open Upfront sheet
+    await tester.tap(find.byKey(const ValueKey('assign_upfront_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Upfront payments'), findsOneWidget);
+    expect(find.text('Me (Host) covers the remaining amount.'), findsOneWidget);
+
+    // Add 2 entries for Host: 300k (Hotpot) + 500k (Drinks) => Matched
+    final addBtn = find.byWidgetPredicate(
+      (w) =>
+          w.key is ValueKey<String> &&
+          (w.key! as ValueKey<String>).value.startsWith('upfront_add_'),
+    );
+    await tester.tap(addBtn.first);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('upfront_composer_note')),
+      'Hotpot',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('upfront_composer_amount')),
+      '300000',
+    );
+    await tester.tap(find.byKey(const ValueKey('upfront_composer_save')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('500.000đ left'), findsOneWidget);
+
+    await tester.tap(addBtn.first);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('upfront_composer_note')),
+      'Drinks',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('upfront_composer_amount')),
+      '500000',
+    );
+    await tester.tap(find.byKey(const ValueKey('upfront_composer_save')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Matched'), findsOneWidget);
+
+    // Add another 100k => Over warning
+    await tester.tap(addBtn.first);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('upfront_composer_amount')),
+      '100000',
+    );
+    await tester.tap(find.byKey(const ValueKey('upfront_composer_save')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('100.000đ over'), findsOneWidget);
+
+    // Delete the 3rd chip (100k) => back to Matched
+    final delThird = find.byWidgetPredicate(
+      (w) =>
+          w.key is ValueKey<String> &&
+          (w.key! as ValueKey<String>).value.endsWith('_2') &&
+          (w.key! as ValueKey<String>).value.startsWith('upfront_del_'),
+    );
+    await tester.tap(delThird);
+    await tester.pumpAndSettle();
+    expect(find.text('Matched'), findsOneWidget);
+
+    // Apply and reopen -> entries & notes persist
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('assign_upfront_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Hotpot · '), findsOneWidget);
+    expect(find.text('Drinks · '), findsOneWidget);
+    expect(find.text('Matched'), findsOneWidget);
   });
 }
